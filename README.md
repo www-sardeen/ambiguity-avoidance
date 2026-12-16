@@ -1,4 +1,4 @@
-# ambiguityavoidance
+# ambiguity-avoidance
 
 Code for Kauhanen, Galjer & Zehentner, "English dative alternation: Diachronic evidence for ambiguity avoidance"
 
@@ -40,6 +40,8 @@ just deps
 just analyse
 ```
 
+This should take a couple of minutes to run.
+
 The analysis code is in `jl/datives.jmd` and in the files included
 therein.
 
@@ -54,6 +56,9 @@ just sweep
 ```
 
 **N.B. These computations are resource-intensive.** Expect a wall-clock runtime on the order of a day or two.
+
+Exact numerical replication is not to be expected, as the sweeps are
+parallelized over several processor cores.
 
 
 

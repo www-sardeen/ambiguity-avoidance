@@ -1,0 +1,7 @@
+Parameter,Null,Coupled
+$sigma^2_zeta$,0.0,0.0001
+$sigma^2_xi$,0.0007,0.0016
+$sigma^2_epsilon$,0.65,0.5398
+$sigma^2_eta$,0.2249,0.2055
+$rho$,0.2802,0.1813
+$kappa$,---,1.0647

@@ -1,0 +1,1323 @@
+---
+title: "Code for 'Ambiguity (avoidance) is not over-rated: Diachronic evidence from the English dative alternation'"
+author: "Henri Kauhanen, Luka Galjer and Eva Zehentner"
+date: "December 2026"
+weave_options:
+  out_width : 75%
+---
+
+
+# Dependencies
+
+We first activate the Julia project and load the required packages:
+
+```julia
+using Pkg
+Pkg.activate("../jl")
+Pkg.instantiate()
+```
+
+```julia
+using AlgebraOfGraphics
+using CairoMakie
+using CategoricalArrays
+using CodecZlib
+using ColorSchemes
+import CSV
+using DataFrames
+using DataStructures
+import Distributions
+using FreqTables
+import JSON
+import LinearAlgebra
+using Pipe
+import Random
+using RCall
+import Serialization
+using SkipNan
+import Statistics
+import StatsBase
+import TinOpener
+using TranscodingStreams
+```
+
+Set PRNG seed for reproducibility:
+
+```julia
+Random.seed!(1234)
+```
+
+Required R packages:
+
+```julia
+R"library(lme4)"
+```
+
+This dictionary will hold data that we wish to transfer to typst:
+
+```julia
+totypst = Dict()
+```
+
+This thing will pretty-print p-values for us:
+
+```julia
+function pvalue_printer(x; digits = 2)
+    if x < 0.001
+        return "\$p < 0.001\$"
+    elseif x < 0.01
+        return "\$p < 0.01\$"
+    else
+        rounded = round(x; digits = digits)
+        return "\$p = $rounded\$"
+    end
+end
+```
+
+Here are some global settings for producing plots and saving the output of regressions:
+
+```julia
+typstdir = "../typst-rev"
+SMdir = "../typst-sm"
+
+inch = 96
+pt = 4/3
+cm = inch / 2.54
+dpi = 600
+reso = dpi / inch
+
+savefigure(figure, filename) = save("$typstdir/$filename", figure, px_per_unit = reso)
+saveSMfigure(figure, filename) = save("$SMdir/$filename", figure, px_per_unit = reso)
+
+FILLCOLOURS = ColorSchemes.tol_light.colors
+```
+
+And some global hyperparameters:
+
+```julia
+ALPHA = 0.5       # additive smoothing with Jeffreys prior
+LSCALE = 1.5      # length scale for kernel smoothing
+HWINDOW = 0.0     # window length (bidirectional) for determination of forms
+```
+
+```julia
+totypst["time_dimension"] = Dict("description" => "Smoothing/binning of the time domain",
+                                   "lengthscale" => LSCALE,
+                                   "alpha" => ALPHA,
+                                   "hwindow" => HWINDOW)
+```
+
+# Data
+
+Read in data:
+
+```julia
+data = CSV.read("../data/data-prepared.csv", DataFrame)
+data.form_AG = String.(data.form_AG)
+data.form_REC = String.(data.form_REC)
+data
+```
+
+Overall numbers and proportions of tokens:
+
+```julia
+totypst["meta"] = Dict("description" => "General metadata re. data and modelling",
+                        "N" => nrow(data) |> TinOpener.kiloformatter,
+    "PRC" => subset(data, :construction => (c -> c .== "PC")) |> nrow |> TinOpener.kiloformatter,
+    "DOC" => subset(data, :construction => (c -> c .== "DOC")) |> nrow |> TinOpener.kiloformatter,
+    "PRC_prop" => round(100 * nrow(subset(data, :construction => (c -> c .== "PC"))) / nrow(data); digits = 1),
+    "DOC_prop" => round(100 * nrow(subset(data, :construction => (c -> c .== "DOC"))) / nrow(data); digits = 1))
+```
+
+Frequency table of lemmas (note that lemmas are not normalized across corpora, i.e. we have both 'give' and 'yeven' for 'give', for example):
+
+```julia
+freqtable(data.raw_verb_lemma) |> sort |> reverse
+```
+
+For 'give', though, we do have normalized counts:
+
+```julia
+freqtable(data.verb_lemma)
+```
+
+How many are 'give'?
+
+```julia
+freqtable(data.verb_lemma)[1] / nrow(data)
+```
+
+# Sanity checks
+
+We verify that there is good coverage across the entire range of years (apart from the 12th century, where data remain scarce):
+
+```julia
+f = Figure(size = (15cm, 10cm), fontsize = 10pt)
+ax = Axis(f[1, 1], xlabel = "Year", ylabel = "Tokens")
+hist!(ax, data.mean_date, bins = 1100:50:1500, color = FILLCOLOURS[5], strokewidth = 1.2, strokecolor = :black)
+f
+```
+
+Save this plot for use in manuscript:
+
+```julia
+savefigure(f, "histogram.png")
+```
+
+Some sanity checks to make sure that the corpus is "homogeneous" across time. We want to make sure that there is no trend in whether the thematic roles (agents, recipients) are filled by pronominal vs. nominal constituents:
+
+```julia
+ft_AG = @pipe freqtable(data, :mean_date, :tokentype_AG) |> prop(_, margins = 1)
+ft_REC = @pipe freqtable(data, :mean_date, :tokentype_REC) |> prop(_, margins = 1);
+```
+
+Regressions:
+
+```julia
+@rput data
+
+R"data$tokAG <- ifelse(data$tokentype_AG == 'nom', 1, 0)"
+R"model_AG <- glmer(tokAG ~ scale(mean_date) + (1|text_id), data, family = 'binomial')"
+R"summary(model_AG)"
+```
+
+```julia
+R"data$tokREC <- ifelse(data$tokentype_REC == 'nom', 1, 0)"
+R"model_REC <- glmer(tokREC ~ scale(mean_date) + (1|text_id), data, family = 'binomial')"
+R"summary(model_REC)"
+```
+
+Get the estimates and p-values, save them in `totypst` for inclusion in manuscript:
+
+```julia
+R"estim_AG <- summary(model_AG)[[10]]['scale(mean_date)', 'Estimate']"
+R"pval_AG <- summary(model_AG)[[10]]['scale(mean_date)', 'Pr(>|z|)']"
+
+R"estim_REC <- summary(model_REC)[[10]]['scale(mean_date)', 'Estimate']"
+R"pval_REC <- summary(model_REC)[[10]]['scale(mean_date)', 'Pr(>|z|)']"
+
+@rget estim_AG
+@rget pval_AG
+
+@rget estim_REC
+@rget pval_REC
+
+totypst["corpus_homogeneity"] = Dict("description" => "Test of whether pronominality of agents/recipients increases over time",
+                                     "agents" => Dict("beta" => round(estim_AG; digits = 2), "pvalue" => round(pval_AG; digits = 2)),
+                                     "recipients" => Dict("beta" => round(estim_REC; digits = 2), "pvalue" => round(pval_REC; digits = 2)))
+```
+
+Get the regression coefficients:
+
+```julia
+R"intercept_AG <- fixef(model_AG)[1]"
+R"slope_AG <- fixef(model_AG)[2]"
+
+R"intercept_REC <- fixef(model_REC)[1]"
+R"slope_REC <- fixef(model_REC)[2]"
+
+@rget intercept_AG
+@rget slope_AG
+
+@rget intercept_REC
+@rget slope_REC
+
+R"vcov_AG <- as.matrix(vcov(model_AG))"
+R"vcov_REC <- as.matrix(vcov(model_REC))"
+
+@rget vcov_AG
+@rget vcov_REC;
+```
+
+Make a visualization:
+
+```julia
+f = Figure(size = (17cm, 20cm), fontsize = 10pt)
+ax1 = Axis(f[1,1],
+    title = "Agents",
+    yticks = 0.0:0.25:1.0,
+    xlabel = "Year")
+
+ax2 = Axis(f[2,1],
+    title = "Recipients",
+    yticks = 0.0:0.25:1.0,
+    xlabel = "Year")
+
+times = convert.(Float64, keys(ft_AG.dicts[1]))
+xval = minimum(times):0.1:maximum(times)
+
+
+nom1 = CairoMakie.scatter!(ax1, times, ft_AG.array[:, 1], marker = :circle, color = FILLCOLOURS[2])
+pron1 = CairoMakie.scatter!(ax1, times, ft_AG.array[:, 2], marker = :xcross, color = FILLCOLOURS[1])
+
+pred_nom1 = slope_AG .* StatsBase.zscore(xval) .+ intercept_AG
+pred_pron1 = slope_AG .* StatsBase.zscore(xval) .+ intercept_AG
+
+CairoMakie.lines!(ax1, xval, TinOpener.logistic.(pred_nom1), color = FILLCOLOURS[2])
+CairoMakie.lines!(ax1, xval, 1 .- TinOpener.logistic.(pred_pron1), color = FILLCOLOURS[1])
+
+
+nom2 = CairoMakie.scatter!(ax2, times, ft_REC.array[:, 1], marker = :circle, color = FILLCOLOURS[2])
+pron2 = CairoMakie.scatter!(ax2, times, ft_REC.array[:, 2], marker = :xcross, color = FILLCOLOURS[1])
+
+pred_nom2 = slope_REC .* StatsBase.zscore(xval) .+ intercept_REC
+pred_pron2 = slope_REC .* StatsBase.zscore(xval) .+ intercept_REC
+
+CairoMakie.lines!(ax2, xval, TinOpener.logistic.(pred_nom2), color = FILLCOLOURS[2])
+CairoMakie.lines!(ax2, xval, 1 .- TinOpener.logistic.(pred_pron2), color = FILLCOLOURS[1])
+
+
+crit = 1.96
+
+mm = vcat([[1.0 x] for x in StatsBase.zscore(xval)]...)
+
+SE_AG = sqrt.(LinearAlgebra.diag(mm * vcov_AG * mm'))
+
+CairoMakie.band!(ax1, xval, TinOpener.logistic.(pred_nom1 .- crit .* SE_AG), TinOpener.logistic.(pred_nom1 .+ crit .* SE_AG), alpha = 0.1, color = FILLCOLOURS[2])
+CairoMakie.band!(ax1, xval, 1 .- TinOpener.logistic.(pred_nom1 .- crit .* SE_AG), 1 .- TinOpener.logistic.(pred_nom1 .+ crit .* SE_AG), alpha = 0.1, color = FILLCOLOURS[1])
+
+SE_REC = sqrt.(LinearAlgebra.diag(mm * vcov_REC * mm'))
+
+CairoMakie.band!(ax2, xval, TinOpener.logistic.(pred_nom2 .- crit .* SE_REC), TinOpener.logistic.(pred_nom2 .+ crit .* SE_REC), alpha = 0.1, color = FILLCOLOURS[2])
+CairoMakie.band!(ax2, xval, 1 .- TinOpener.logistic.(pred_nom2 .- crit .* SE_REC), 1 .- TinOpener.logistic.(pred_nom2 .+ crit .* SE_REC), alpha = 0.1, color = FILLCOLOURS[1])
+
+CairoMakie.Legend(f[1,2], [nom1, pron1], ["nominal", "pronominal"])
+
+
+f
+```
+
+Check normality of random effects:
+
+```julia
+R"re_AG <- ranef(model_AG)$text_id[['(Intercept)']]"
+@rget re_AG
+```
+
+```julia
+R"re_REC <- ranef(model_REC)$text_id[['(Intercept)']]"
+@rget re_REC
+```
+
+```julia
+f = Figure(size = (20cm, 10.2cm), fontsize = 10pt)
+LIM = 2.0
+ax1 = Axis(f[1,1], title = "Text (agents)", limits = ((-LIM, LIM), (-LIM, LIM)))
+ax2 = Axis(f[1,2], title = "Text (recipients)", limits = ((-LIM, LIM), (-LIM, LIM)))
+CairoMakie.qqplot!(ax1, Distributions.Normal(0.0, Distributions.std(re_AG)), re_AG, qqline = :identity, alpha = 0.5)
+CairoMakie.qqplot!(ax2, Distributions.Normal(0.0, Distributions.std(re_REC)), re_REC, qqline = :identity, alpha = 0.5)
+f
+```
+
+```julia
+saveSMfigure(f, "QQ_reg1.png")
+```
+
+```julia
+R"shapiro.test(re_AG)"
+```
+
+```julia
+R"shapiro.test(re_REC)"
+```
+
+# Paradigm entropy
+
+```julia
+include("paradigm_entropy.jl")
+```
+
+List of all forms in the dataset:
+
+```julia
+FORMS_AG = unique(data.form_AG)
+FORMS_REC = unique(data.form_REC)
+
+FORMS = unique(vcat(FORMS_AG, FORMS_REC))
+
+show(stdout, "text/plain", FORMS)
+```
+
+We make a dictionary to prettify some of these forms for later printing for the manuscript:
+
+```julia
+form_prettifier = Dict(
+    "i" => "I",
+    "E" => "-_e_",
+    "S" => "-_s_",
+    "zero" => "-\$emptyset\$",
+    "N" => "-_n_",
+    "M" => "-_m_")
+```
+
+Inspect paradigm across the entire dataset, for illustrative purposes:
+
+```julia
+example_paradigm = @pipe data |> subset(_, :mean_date => (md -> md .== 1390)) |> get_paradigm(_.form_AG, _.form_REC, _.mean_date, HWINDOW, 0.0, data)
+
+show(stdout, "text/plain", example_paradigm)
+```
+
+Write this to file:
+
+```julia
+forms = replace(convert.(String, names(example_paradigm, 1)), form_prettifier...)
+
+# a sorting trick
+replace!(forms, "I" => "iI")
+replace!(forms, "PN" => "zPN")
+
+para_as_df = @pipe example_paradigm |> DataFrame(form = forms, agent = _.array[:, 1], recipient = _.array[:, 2])
+
+para_as_df.agent = round.(para_as_df.agent, digits = 3)
+para_as_df.recipient = round.(para_as_df.recipient, digits = 3)
+
+# sorting
+sort!(para_as_df, :form)
+replace!(para_as_df.form, "iI" => "I")
+replace!(para_as_df.form, "zPN" => "PN")
+
+CSV.write("$typstdir/example_paradigm.csv", para_as_df)
+```
+
+We also write out the list of forms:
+
+```julia
+forms_printout = @pipe replace(FORMS[FORMS .∉ [["zero", "PN"]]], form_prettifier...)
+replace!(forms_printout, "I" => "iI")
+sort!(forms_printout)
+replace!(forms_printout, "iI" => "I")
+
+forms_printout = join(forms_printout, ", ")
+```
+
+```julia
+totypst["morphology"] = Dict("description" => "List of forms, excepting zero suffix and proper nouns",
+                             "forms" => forms_printout)
+```
+
+# Mixed-effects regressions
+
+We now use "traditional" mixed effects modelling to see if paradigm entropy has an effect on PRC/DOC and, crucially, whether paradigm entropy itself shows any trend over the time period in question.
+
+We begin by adding paradigm entropy (per year) to the dataframe:
+
+```julia
+@pipe data |> groupby(_, :mean_date) |> transform!(_, [:form_AG, :form_REC, :mean_date] => ((a,b,c) -> get_PE(a, b, c; window = HWINDOW, α = ALPHA, data = data)) => :H)
+```
+
+R (which is what we use for our regressions) expects a numeric response variable:
+
+```julia
+data.con = ifelse.(data.construction .== "PC", 1, 0);
+```
+
+We make a version with just year and entropy:
+
+```julia
+data_small = deepcopy(data)
+data_small = data_small[!, [:mean_date, :H]] |> unique
+```
+
+Export to R:
+
+```julia
+@rput data
+@rput data_small;
+```
+
+Regressions. First, construction (PRC vs. DOC) regressed on time bin, with random intercepts for text ID and verb lemma.
+
+```julia
+R"model <- glmer(con ~ scale(mean_date) + H + (1 | text_id) + (1 | raw_verb_lemma), data, family = 'binomial')"
+R"summary(model)"
+```
+
+Save the relevant estimates and p-values in the `totypst` structure:
+
+```julia
+R"estimate_date <- summary(model)[[10]]['scale(mean_date)', 'Estimate']"
+R"estimate_H <- summary(model)[[10]]['H', 'Estimate']"
+R"pvalue_date <- summary(model)[[10]]['scale(mean_date)', 'Pr(>|z|)']"
+R"pvalue_H <- summary(model)[[10]]['H', 'Pr(>|z|)']"
+
+@rget estimate_date
+@rget estimate_H
+@rget pvalue_date
+@rget pvalue_H
+
+totypst["mixed_effects"] = Dict("description" => "Mixed-effects logistic regression of construction choice",
+                                 "estimates" => Dict("time" => round(estimate_date; digits = 2),
+                                                     "H" => round(estimate_H; digits = 2)),
+                                 "pvalues" => Dict("time" => pvalue_printer(pvalue_date; digits = 8),
+                                                   "H" => pvalue_printer(pvalue_H; digits = 4)))
+```
+
+Distributions of random intercepts:
+
+```julia
+R"re_text <- ranef(model)$text_id[['(Intercept)']]"
+@rget re_text
+```
+
+```julia
+R"re_lemma <- ranef(model)$raw_verb_lemma[['(Intercept)']]"
+@rget re_lemma
+```
+
+```julia
+f = Figure(size = (20cm, 10.2cm), fontsize = 10pt)
+LIM = 3.0
+ax1 = Axis(f[1,1], title = "Text", limits = ((-LIM, LIM), (-LIM, LIM)))
+ax2 = Axis(f[1,2], title = "Lemma", limits = ((-LIM, LIM), (-LIM, LIM)))
+CairoMakie.qqplot!(ax1, Distributions.Normal(0.0, Distributions.std(re_text)), re_text, qqline = :identity, alpha = 0.5)
+CairoMakie.qqplot!(ax2, Distributions.Normal(0.0, Distributions.std(re_lemma)), re_lemma, qqline = :identity, alpha = 0.5)
+f
+```
+
+```julia
+saveSMfigure(f, "QQ_reg2.png")
+```
+
+```julia
+R"shapiro.test(re_text)"
+```
+
+```julia
+R"shapiro.test(re_lemma)"
+```
+
+Next, an ordinary linear regression to see if paradigm entropy changes over time (it does not):
+
+```julia
+R"model_H <- lm(H ~ scale(mean_date), data_small)"
+R"summary(model_H)"
+```
+
+Save the results to `totypst`:
+
+```julia
+R"estim_H <- summary(model_H)[[4]]['scale(mean_date)', 'Estimate']"
+R"pval_H <- summary(model_H)[[4]]['scale(mean_date)', 'Pr(>|t|)']"
+
+
+@rget estim_H
+@rget pval_H
+
+totypst["entropy_linear"] = Dict("description" => "Test of whether paradigm entropy changes over time on a linear model",
+                                 "beta" => round(estim_H; digits = 3),
+                                 "pvalue" => round(pval_H; digits = 2))
+```
+
+Get regression coefficients for plotting purposes:
+
+```julia
+R"intercept_H <- coef(model_H)[1]"
+R"slope_H <- coef(model_H)[2]"
+
+@rget intercept_H
+@rget slope_H
+
+R"vcov_H <- as.matrix(vcov(model_H))"
+
+@rget vcov_H;
+```
+
+Plot paradigm entropy as a function of time:
+
+```julia
+f = Figure(size = (15cm, 12cm), fontsize = 10pt)
+
+ax = Axis(f[1,1],
+    yticks = 0.0:0.25:1.0,
+    xlabel = "Year",
+    ylabel = "RETRo")
+
+times = data_small.mean_date
+xval = minimum(times):0.1:maximum(times)
+
+CairoMakie.scatter!(ax, data_small.mean_date, data_small.H, color = FILLCOLOURS[2])
+
+pred = TinOpener.logistic.(slope_H .* StatsBase.zscore(xval) .+ intercept_H)
+CairoMakie.lines!(ax, xval, pred, color = FILLCOLOURS[2])
+
+crit = 1.96
+
+mm = vcat([[1.0 x] for x in StatsBase.zscore(xval)]...)
+
+SE_H = sqrt.(LinearAlgebra.diag(mm * vcov_H * mm'))
+
+CairoMakie.band!(ax, xval, pred .- crit .* SE_H, pred .+ crit .* SE_H, alpha = 0.1, color = FILLCOLOURS[2])
+
+ylims!(0.0, 1.0)
+
+f
+```
+
+```julia
+savefigure(f, "H-against-time.png")
+```
+
+# Time domain
+
+Median distance between consecutive time points:
+
+```julia
+dates = unique(data.mean_date) |> sort
+
+MEDIAN_TIME_DISTANCE = @pipe [dates[i] - dates[i-1] for i in 2:length(dates)] |> Statistics.median
+
+totypst["time_dimension"]["median_time_delta"] = MEDIAN_TIME_DISTANCE
+```
+
+The year range of our data:
+
+```julia
+TIMERANGE = convert(Int, maximum(data.mean_date) - minimum(data.mean_date))
+
+totypst["time_dimension"]["time_range"] = TIMERANGE
+```
+
+This function prepares time series with required binning resolution and length scale:
+
+```julia
+include("prep_ts.jl")
+```
+
+```julia
+timeseries, tpoints, binned, binnedH, ave, aveH = prep_ts(data, MEDIAN_TIME_DISTANCE, TIMERANGE, LSCALE; α = ALPHA, squish_entropy = true, shuffle_entropy = false)
+
+BIN_RESOLUTION = length(tpoints)
+
+totypst["time_dimension"]["bin_resolution"] = BIN_RESOLUTION
+```
+
+```julia
+# kernel-smoothed averages for construction
+f = Figure(size = (17cm, 17cm), fontsize = 10pt)
+
+ax = Axis(f[1,1], xlabel = "Year", ylabel = "Proportion PRC", limits = (nothing, (0.0, 1.0)), yticks = 0.0:0.25:1.0)
+
+raw = CairoMakie.scatterlines!(ax, minimum(data.mean_date) .- 1 .+ binned.data.timebin, binned.data.value, 
+    color = FILLCOLOURS[6], strokewidth = 0.0, marker = :xcross, markersize = 12.0, linestyle = :solid)
+
+smooth = CairoMakie.scatterlines!(ax, minimum(data.mean_date) .- 1 .+ tpoints, ave, color = :black, linestyle = :solid)
+
+
+ax2 = Axis(f[2,1], xlabel = "Year", ylabel = "RETRo", limits = (nothing, (0.0, 1.0)), yticks = 0.0:0.25:1.0)
+
+raw = CairoMakie.scatterlines!(ax2, minimum(data.mean_date) .- 1 .+ binnedH.data.timebin, binnedH.data.value, 
+    color = FILLCOLOURS[6], strokewidth = 0.0, marker = :xcross, markersize = 12.0, linestyle = :solid)
+
+smooth = CairoMakie.scatterlines!(ax2, minimum(data.mean_date) .- 1 .+ tpoints, aveH, color = :black, linestyle = :solid)
+
+CairoMakie.axislegend(ax, [raw, smooth], ["uninterpolated", "interpolated"], position = :lt)
+
+
+f
+```
+
+```julia
+savefigure(f, "timesmooth.png")
+```
+
+On average, each bin contains this many tokens:
+
+```julia
+totypst["time_dimension"]["average_tokens"] = round(nrow(data) / BIN_RESOLUTION; digits = 2)
+```
+
+# Time series modelling
+
+```julia
+include("modelling.jl")
+```
+
+Each model fit is carried out from `MAX_TRIES` independent randomly chosen initial conditions. We wish to have `N_CONV` converged optimizations, of which we select the one with the highest log-likelihood.
+
+```julia
+const N_CONV = 10
+const MAX_TRIES = 100
+```
+
+Prepare time series:
+
+```julia
+timeseries, tpoints, _, _, _, _ = prep_ts(data, MEDIAN_TIME_DISTANCE, TIMERANGE, LSCALE; α = ALPHA, squish_entropy = true, shuffle_entropy = false);
+```
+
+Prepare model templates:
+
+```julia
+null_model, coupled_model = make_model_templates(timeseries);
+```
+
+Fit the null model (no coupling from paradigm entropy to construction):
+
+```julia
+nullresult = TinOpener.fit_kalman(
+                      u -> TinOpener.prepare_model(null_model, u, model_instance),
+                      timeseries,
+                      TinOpener.n_free_parameters(null_model);
+                      n_conv = N_CONV,
+                      max_tries = MAX_TRIES,
+                      very_verbose = false,
+                      verbose = true,
+                      u0 = nothing
+)
+```
+
+Fit model with coupling:
+
+```julia
+coupledresult = TinOpener.fit_kalman(
+                      u -> TinOpener.prepare_model(coupled_model, u, model_instance),
+                      timeseries,
+                      TinOpener.n_free_parameters(coupled_model);
+                      n_conv = N_CONV,
+                      max_tries = MAX_TRIES,
+                      very_verbose = false,
+                      verbose = true,
+                      u0 = nothing
+)
+```
+
+Likelihood ratio test:
+
+```julia
+lrtest_result = TinOpener.lrtest(nullresult, coupledresult)
+```
+
+```julia
+totypst["state_space_model"] = Dict("lrt" => Dict("description" => "Likelihood ratio test",
+                                                  "statistic" => round(lrtest_result.statistic; digits = 2),
+                                                  "df" => lrtest_result.df,
+                                                  "pvalue" => pvalue_printer(lrtest_result.pvalue; digits = 4)),
+                                    "parameters" => Dict("beta" => round(coupledresult.pars[end]; digits = 2)))
+```
+
+Visualize fits:
+
+```julia
+# get bounds for confidence intervals
+function CI_bounds(result, id::Int; ppoint = 1.96)
+    CI_bot = @pipe result.kr |> [TinOpener.get_smoothed_states(_)[i][id] - ppoint * sqrt(TinOpener.get_smoothed_variances(_)[i][id,id]) for i in 1:length(TinOpener.get_smoothed_states(_))]
+    CI_top = @pipe result.kr |> [TinOpener.get_smoothed_states(_)[i][id] + ppoint * sqrt(TinOpener.get_smoothed_variances(_)[i][id,id]) for i in 1:length(TinOpener.get_smoothed_states(_))]
+    return (bot = CI_bot, top = CI_top)
+end
+```
+
+```julia
+f = Figure(size = (20cm, 19cm), fontsize = 12pt)
+
+ax1 = Axis(f[1,1],
+    limits = (nothing, (0.0, 1.0)),
+    xlabel = "Year",
+    ylabel = "Proportion PRC",
+    title = "(a) Null model",
+    yticks = 0.0:0.25:1.0)
+
+ax2 = Axis(f[2,1],
+    limits = (nothing, (0.0, 1.0)),
+    xlabel = "Year",
+    ylabel = "RETRo",
+    yticks = 0.0:0.25:1.0)
+
+ax3 = Axis(f[1,2],
+    limits = (nothing, (0.0, 1.0)),
+    xlabel = "Year",
+    ylabel = "Proportion PRC",
+    title = "(b) Model with coupling",
+    yticks = 0.0:0.25:1.0)
+
+ax4 = Axis(f[2,2],
+    limits = (nothing, (0.0, 1.0)),
+    xlabel = "Year",
+    ylabel = "RETRo",
+    yticks = 0.0:0.25:1.0)
+
+horizontal = minimum(data.mean_date) - 1 .+ tpoints
+
+@pipe nullresult |> CI_bounds(_, 1) |> CairoMakie.band!(ax1, horizontal, TinOpener.logistic.(_.bot), TinOpener.logistic.(_.top), color = FILLCOLOURS[1], alpha = 0.3)
+@pipe hcat(timeseries...)' |> TinOpener.logistic.(_) |> CairoMakie.scatter!(ax1, horizontal, _[:, 1], color = FILLCOLOURS[1])
+@pipe nullresult |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> TinOpener.logistic.(_) |> CairoMakie.lines!(ax1, horizontal, _[:, 1], color = FILLCOLOURS[1], linewidth = 2.0)
+
+@pipe nullresult |> CI_bounds(_, 3) |> CairoMakie.band!(ax2, horizontal, TinOpener.logistic.(_.bot), TinOpener.logistic.(_.top), color = FILLCOLOURS[2], alpha = 0.3)
+@pipe hcat(timeseries...)' |> 
+TinOpener.logistic.(_) |> 
+CairoMakie.scatter!(ax2, horizontal, _[:, 2], color = FILLCOLOURS[2])
+@pipe nullresult |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> 
+TinOpener.logistic.(_) |> 
+CairoMakie.lines!(ax2, horizontal, _[:, 3], color = FILLCOLOURS[2], linewidth = 2.0)
+
+@pipe coupledresult |> CI_bounds(_, 1) |> CairoMakie.band!(ax3, horizontal, TinOpener.logistic.(_.bot), TinOpener.logistic.(_.top), color = FILLCOLOURS[1], alpha = 0.3)
+@pipe hcat(timeseries...)' |> TinOpener.logistic.(_) |> CairoMakie.scatter!(ax3, horizontal, _[:, 1], color = FILLCOLOURS[1])
+@pipe coupledresult |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> TinOpener.logistic.(_) |> CairoMakie.lines!(ax3, horizontal, _[:, 1], color = FILLCOLOURS[1], linewidth = 2.0)
+
+@pipe coupledresult |> CI_bounds(_, 3) |> CairoMakie.band!(ax4, horizontal, TinOpener.logistic.(_.bot), TinOpener.logistic.(_.top), color = FILLCOLOURS[2], alpha = 0.3)
+@pipe hcat(timeseries...)' |> 
+TinOpener.logistic.(_) |> 
+CairoMakie.scatter!(ax4, horizontal, _[:, 2], color = FILLCOLOURS[2])
+@pipe coupledresult |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> 
+TinOpener.logistic.(_) |> 
+CairoMakie.lines!(ax4, horizontal, _[:, 3], color = FILLCOLOURS[2], linewidth = 2.0)
+
+f
+```
+
+```julia
+f = Figure(size = (15cm, 13cm), fontsize = 12pt)
+
+ax1 = Axis(f[1,1],
+    limits = (nothing, nothing),
+    xlabel = "Year",
+    ylabel = "Variable (z-scored)")
+    #yticks = 0.0:0.25:1.0)
+
+horizontal = minimum(data.mean_date) - 1 .+ tpoints
+
+prc = @pipe coupledresult |> hcat(TinOpener.get_smoothed_states(_.kr)...)'[:, 1] #|> TinOpener.logistic.(_)
+μ_prc = Statistics.mean(prc)
+σ_prc = Statistics.std(prc)
+
+uuu = @pipe coupledresult |> hcat(TinOpener.get_smoothed_states(_.kr)...)'[:, 3] #|> TinOpener.logistic.(_)
+μ_uuu = Statistics.mean(uuu)
+σ_uuu = Statistics.std(uuu)
+
+#@pipe coupledresult |> CI_bounds(_, 1) |> CairoMakie.band!(ax1, horizontal, (TinOpener.logistic.(_.bot) .- μ_prc) ./ σ_prc, (TinOpener.logistic.(_.top) .- μ_prc) ./ σ_prc, color = FILLCOLOURS[1], alpha = 0.1)
+#@pipe hcat(timeseries...)' |> TinOpener.logistic.(_) |> CairoMakie.scatter!(ax1, horizontal, _[:, 1], color = FILLCOLOURS[2])
+prc_curve = CairoMakie.lines!(ax1, horizontal, StatsBase.zscore(prc), color = FILLCOLOURS[1], linewidth = 2.0, linestyle = :dash)
+
+#@pipe coupledresult |> CI_bounds(_, 4) |> CairoMakie.band!(ax1, horizontal, (TinOpener.logistic.(_.bot) .- μ_uuu) ./ σ_uuu, (TinOpener.logistic.(_.top) .- μ_uuu) ./ σ_uuu, color = FILLCOLOURS[2], alpha = 0.1)
+uuu_curve = CairoMakie.lines!(ax1, horizontal, StatsBase.zscore(uuu), color = FILLCOLOURS[2], linewidth = 2.0, linestyle = :solid)
+
+CairoMakie.axislegend(ax1, [prc_curve, uuu_curve], [rich(rich("z", font = :italic), subscript("t", font = :italic), " (PRC)"), rich(rich("w", font = :italic), subscript("t", font = :italic), " (RETRo)")], position = :lt)
+
+#@pipe coupledresult |> CI_bounds(_, 3) |> CairoMakie.band!(ax1, horizontal, TinOpener.logistic.(_.bot), TinOpener.logistic.(_.top), color = FILLCOLOURS[5], alpha = 0.3)
+#@pipe hcat(timeseries...)' |> 
+#TinOpener.logistic.(_) |> 
+#CairoMakie.scatter!(ax1, horizontal, _[:, 2], color = FILLCOLOURS[2])
+#=
+@pipe coupledresult |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> 
+StatsBase.zscore |>
+CairoMakie.lines!(ax1, horizontal, _[:, 3], color = FILLCOLOURS[1], linewidth = 2.0)
+coupledresult |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> StatsBase.zscore
+=#
+f
+```
+
+```julia
+savefigure(f, "tracking.png")
+```
+
+```julia
+f = Figure(size = (15cm, 13cm), fontsize = 12pt)
+
+ax1 = Axis(f[1,1],
+    limits = (nothing, nothing),
+    xlabel = rich("Velocity of RETRo at time ", rich("t", font = :italic)),
+    ylabel = rich("Velocity of PRC at time ", rich("t", font = :italic), " + 1"))
+    #yticks = 0.0:0.25:1.0)
+
+horizontal = minimum(data.mean_date) - 1 .+ tpoints
+
+horizontal = horizontal[3:end]
+
+prc = @pipe coupledresult |> hcat(TinOpener.get_smoothed_states(_.kr)...)'[:, 1] #|> TinOpener.logistic.(_)
+
+prc_diff = [prc[t+1] - prc[t] for t in 2:(length(prc) - 1)]
+
+μ_prc = Statistics.mean(prc)
+σ_prc = Statistics.std(prc)
+
+uuu = @pipe coupledresult |> hcat(TinOpener.get_smoothed_states(_.kr)...)'[:, 3] #|> TinOpener.logistic.(_)
+
+uuu_diff = [uuu[t+1] - uuu[t] for t in 1:(length(uuu) - 2)]
+
+μ_uuu = Statistics.mean(uuu)
+σ_uuu = Statistics.std(uuu)
+
+CairoMakie.scatter!(ax1, uuu_diff, prc_diff, color = FILLCOLOURS[1])
+
+#@pipe coupledresult |> CI_bounds(_, 1) |> CairoMakie.band!(ax1, horizontal, (TinOpener.logistic.(_.bot) .- μ_prc) ./ σ_prc, (TinOpener.logistic.(_.top) .- μ_prc) ./ σ_prc, color = FILLCOLOURS[1], alpha = 0.1)
+#@pipe hcat(timeseries...)' |> TinOpener.logistic.(_) |> CairoMakie.scatter!(ax1, horizontal, _[:, 1], color = FILLCOLOURS[2])
+#prc_curve = CairoMakie.lines!(ax1, horizontal, StatsBase.zscore(prc_diff), color = FILLCOLOURS[1], linewidth = 2.0, linestyle = :dash)
+
+#@pipe coupledresult |> CI_bounds(_, 4) |> CairoMakie.band!(ax1, horizontal, (TinOpener.logistic.(_.bot) .- μ_uuu) ./ σ_uuu, (TinOpener.logistic.(_.top) .- μ_uuu) ./ σ_uuu, color = FILLCOLOURS[2], alpha = 0.1)
+#uuu_curve = CairoMakie.lines!(ax1, horizontal, StatsBase.zscore(uuu_diff), color = FILLCOLOURS[2], linewidth = 2.0, linestyle = :solid)
+
+#CairoMakie.axislegend(ax1, [prc_curve, uuu_curve], [rich(rich("z", font = :italic), subscript("t", font = :italic), " (PRC)"), rich(rich("w", font = :italic), subscript("t", font = :italic), " (RETRo)")], position = :lt)
+
+#@pipe coupledresult |> CI_bounds(_, 3) |> CairoMakie.band!(ax1, horizontal, TinOpener.logistic.(_.bot), TinOpener.logistic.(_.top), color = FILLCOLOURS[5], alpha = 0.3)
+#@pipe hcat(timeseries...)' |> 
+#TinOpener.logistic.(_) |> 
+#CairoMakie.scatter!(ax1, horizontal, _[:, 2], color = FILLCOLOURS[2])
+#=
+@pipe coupledresult |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> 
+StatsBase.zscore |>
+CairoMakie.lines!(ax1, horizontal, _[:, 3], color = FILLCOLOURS[1], linewidth = 2.0)
+coupledresult |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> StatsBase.zscore
+=#
+f
+```
+
+```julia
+f = Figure(size = (20cm, 19cm), fontsize = 12pt)
+
+ax1 = Axis(f[1,1],
+    limits = (nothing, (0.0, 1.0)),
+    xlabel = "Year",
+    ylabel = "Proportion PRC",
+    yticks = 0.0:0.25:1.0)
+
+ax2 = Axis(f[2,1],
+    limits = (nothing, (0.0, 1.0)),
+    xlabel = "Year",
+    ylabel = "RETRo",
+    yticks = 0.0:0.25:1.0)
+
+ax3 = Axis(f[1,2],
+    limits = (nothing, (-0.5, 0.5)),
+    xlabel = "Year",
+    ylabel = "Slope of PRC",
+    yticks = -1.0:0.25:1.0)
+
+ax4 = Axis(f[2,2],
+    limits = (nothing, (-0.5, 0.5)),
+    xlabel = "Year",
+    ylabel = "Slope of RETRo",
+    yticks = -1.0:0.25:1.0)
+
+horizontal = minimum(data.mean_date) - 1 .+ tpoints
+
+@pipe coupledresult |> CI_bounds(_, 1) |> CairoMakie.band!(ax1, horizontal, TinOpener.logistic.(_.bot), TinOpener.logistic.(_.top), color = FILLCOLOURS[1], alpha = 0.3)
+@pipe hcat(timeseries...)' |> TinOpener.logistic.(_) |> CairoMakie.scatter!(ax1, horizontal, _[:, 1], color = FILLCOLOURS[1])
+@pipe coupledresult |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> TinOpener.logistic.(_) |> CairoMakie.lines!(ax1, horizontal, _[:, 1], color = FILLCOLOURS[1], linewidth = 2.0)
+
+@pipe coupledresult |> CI_bounds(_, 3) |> CairoMakie.band!(ax2, horizontal, TinOpener.logistic.(_.bot), TinOpener.logistic.(_.top), color = FILLCOLOURS[2], alpha = 0.3)
+@pipe hcat(timeseries...)' |> TinOpener.logistic.(_) |> CairoMakie.scatter!(ax2, horizontal, _[:, 2], color = FILLCOLOURS[2])
+@pipe coupledresult |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> TinOpener.logistic.(_) |> CairoMakie.lines!(ax2, horizontal, _[:, 3], color = FILLCOLOURS[2], linewidth = 2.0)
+
+@pipe coupledresult |> CI_bounds(_, 2) |> CairoMakie.band!(ax3, horizontal, _.bot, _.top, color = FILLCOLOURS[6], alpha = 0.3)
+@pipe coupledresult |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> CairoMakie.lines!(ax3, horizontal, _[:, 2], color = FILLCOLOURS[6], linewidth = 2.0)
+
+@pipe coupledresult |> CI_bounds(_, 4) |> CairoMakie.band!(ax4, horizontal, _.bot, _.top, color = FILLCOLOURS[7], alpha = 0.3)
+@pipe coupledresult |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> CairoMakie.lines!(ax4, horizontal, _[:, 4], color = FILLCOLOURS[7], linewidth = 2.0)
+
+f
+```
+
+```julia
+f = Figure(size = (17cm, 27cm), fontsize = 10pt)
+
+ax1 = Axis(f[1,1],
+    limits = (nothing, (0.0, 1.0)),
+    xlabel = "Year",
+    ylabel = "Proportion PRC",
+    title = "Null model",
+    yticks = 0.0:0.25:1.0)
+
+ax2 = Axis(f[2,1],
+    limits = (nothing, (0.0, 1.0)),
+    xlabel = "Year",
+    ylabel = "RETRo",
+    yticks = 0.0:0.25:1.0)
+
+ax3 = Axis(f[3,1],
+    limits = (nothing, (-0.5, 0.5)),
+    xlabel = "Year",
+    ylabel = "Slope of PRC",
+    yticks = -1.0:0.25:1.0)
+
+
+ax4 = Axis(f[4,1],
+    limits = (nothing, (-0.5, 0.5)),
+    xlabel = "Year",
+    ylabel = "Slope of RETRo",
+    yticks = -1.0:0.25:1.0)
+
+
+ax1b = Axis(f[1,2],
+    limits = (nothing, (0.0, 1.0)),
+    xlabel = "Year",
+    ylabel = "Proportion PRC",
+    title = "Coupled model",
+    yticks = 0.0:0.25:1.0)
+
+ax2b = Axis(f[2,2],
+    limits = (nothing, (0.0, 1.0)),
+    xlabel = "Year",
+    ylabel = "RETRo",
+    yticks = 0.0:0.25:1.0)
+
+ax3b = Axis(f[3,2],
+    limits = (nothing, (-0.5, 0.5)),
+    xlabel = "Year",
+    ylabel = "Slope of PRC",
+    yticks = -1.0:0.25:1.0)
+
+ax4b = Axis(f[4,2],
+    limits = (nothing, (-0.5, 0.5)),
+    xlabel = "Year",
+    ylabel = "Slope of RETRo",
+    yticks = -1.0:0.25:1.0)
+
+
+horizontal = minimum(data.mean_date) - 1 .+ tpoints
+
+result = nullresult
+
+@pipe result |> CI_bounds(_, 1) |> CairoMakie.band!(ax1, horizontal, TinOpener.logistic.(_.bot), TinOpener.logistic.(_.top), color = FILLCOLOURS[1], alpha = 0.3)
+@pipe hcat(timeseries...)' |> TinOpener.logistic.(_) |> CairoMakie.scatter!(ax1, horizontal, _[:, 1], color = FILLCOLOURS[1])
+@pipe result |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> TinOpener.logistic.(_) |> CairoMakie.lines!(ax1, horizontal, _[:, 1], color = FILLCOLOURS[1], linewidth = 2.0)
+
+@pipe result |> CI_bounds(_, 3) |> CairoMakie.band!(ax2, horizontal, TinOpener.logistic.(_.bot), TinOpener.logistic.(_.top), color = FILLCOLOURS[2], alpha = 0.3)
+@pipe hcat(timeseries...)' |> TinOpener.logistic.(_) |> CairoMakie.scatter!(ax2, horizontal, _[:, 2], color = FILLCOLOURS[2])
+@pipe result |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> TinOpener.logistic.(_) |> CairoMakie.lines!(ax2, horizontal, _[:, 3], color = FILLCOLOURS[2], linewidth = 2.0)
+
+@pipe result |> CI_bounds(_, 2) |> CairoMakie.band!(ax3, horizontal, _.bot, _.top, color = FILLCOLOURS[6], alpha = 0.3)
+ess = @pipe result |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> CairoMakie.lines!(ax3, horizontal, _[:, 2], color = FILLCOLOURS[6], linewidth = 2.0)
+
+@pipe result |> CI_bounds(_, 4) |> CairoMakie.band!(ax4, horizontal, _.bot, _.top, color = FILLCOLOURS[7], alpha = 0.3)
+uuu = @pipe result |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> CairoMakie.lines!(ax4, horizontal, _[:, 4], color = FILLCOLOURS[7], linewidth = 2.0)
+
+
+result = coupledresult
+
+@pipe result |> CI_bounds(_, 1) |> CairoMakie.band!(ax1b, horizontal, TinOpener.logistic.(_.bot), TinOpener.logistic.(_.top), color = FILLCOLOURS[1], alpha = 0.3)
+@pipe hcat(timeseries...)' |> TinOpener.logistic.(_) |> CairoMakie.scatter!(ax1b, horizontal, _[:, 1], color = FILLCOLOURS[1])
+@pipe result |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> TinOpener.logistic.(_) |> CairoMakie.lines!(ax1b, horizontal, _[:, 1], color = FILLCOLOURS[1], linewidth = 2.0)
+
+@pipe result |> CI_bounds(_, 3) |> CairoMakie.band!(ax2b, horizontal, TinOpener.logistic.(_.bot), TinOpener.logistic.(_.top), color = FILLCOLOURS[2], alpha = 0.3)
+@pipe hcat(timeseries...)' |> TinOpener.logistic.(_) |> CairoMakie.scatter!(ax2b, horizontal, _[:, 2], color = FILLCOLOURS[2])
+@pipe result |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> TinOpener.logistic.(_) |> CairoMakie.lines!(ax2b, horizontal, _[:, 3], color = FILLCOLOURS[2], linewidth = 2.0)
+
+@pipe result |> CI_bounds(_, 2) |> CairoMakie.band!(ax3b, horizontal, _.bot, _.top, color = FILLCOLOURS[6], alpha = 0.3)
+@pipe result |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> CairoMakie.lines!(ax3b, horizontal, _[:, 2], color = FILLCOLOURS[6], linewidth = 2.0)
+
+@pipe result |> CI_bounds(_, 4) |> CairoMakie.band!(ax4b, horizontal, _.bot, _.top, color = FILLCOLOURS[7], alpha = 0.3)
+@pipe result |> hcat(TinOpener.get_smoothed_states(_.kr)...)' |> CairoMakie.lines!(ax4b, horizontal, _[:, 4], color = FILLCOLOURS[7], linewidth = 2.0)
+
+#CairoMakie.axislegend(ax3b, [ess, uuu], [rich("s", subscript("t"), font = :italic), rich("u", subscript("t"), font = :italic)], orientation = :horizontal, position = :rb)
+
+f
+```
+
+```julia
+savefigure(f, "mainresult-large.png")
+```
+
+Make a table of MLEs of model parameters:
+
+```julia
+prettified_null = OrderedDict()
+for i in 1:length(nullresult.pars)
+    prettified_null[Symbol(nullresult.parnames[i])] = round(null_model.transformations[Symbol(nullresult.parnames[i])](nullresult.pars[i]); digits = 4)
+end
+prettified_null[:beta] = "---"
+
+prettified_coupled = OrderedDict()
+for i in 1:length(coupledresult.pars)
+    prettified_coupled[Symbol(coupledresult.parnames[i])] = round(coupled_model.transformations[Symbol(coupledresult.parnames[i])](coupledresult.pars[i]); digits = 4)
+end
+```
+
+```julia
+name_prettifier = Dict(
+    :σ2_s => "\$sigma^2_zeta\$",
+    :σ2_u => "\$sigma^2_xi\$",
+    :σ2_y => "\$sigma^2_epsilon\$",
+    :σ2_yp => "\$sigma^2_eta\$",
+    :ycorr => "\$rho\$",
+    :s0 => "\$\"E\"[s_0]\$",
+    :u0 => "\$\"E\"[u_0]\$",
+    :beta => "\$kappa\$"
+)
+
+parnames = Symbol.(coupledresult.parnames)
+
+prettynames = replace(parnames, name_prettifier...)
+
+mles = DataFrame(Parameter = prettynames, Null = collect(values(prettified_null)), Coupled = collect(values(prettified_coupled)))
+```
+
+```julia
+CSV.write("$typstdir/mles.csv", mles)
+```
+
+```julia
+lletc = DataFrame(Measure = ["\$log(ell)\$", "AIC", "\$\"AIC\"_c\$", "BIC"], Null = round.([nullresult.ll, nullresult.aic, nullresult.aicc, nullresult.bic]; digits = 2), Coupled = round.([coupledresult.ll, coupledresult.aic, coupledresult.aicc, coupledresult.bic]; digits = 2))
+```
+
+```julia
+CSV.write("$typstdir/logletc.csv", lletc)
+```
+
+# Data restricted to lemmas other than 'give'
+
+```julia
+timeseries, tpoints, _, _, _, _ = prep_ts(subset(data, :verb_lemma => (vl -> vl .!= "give")), MEDIAN_TIME_DISTANCE, TIMERANGE, LSCALE; α = ALPHA, squish_entropy = true, shuffle_entropy = false);
+```
+
+```julia
+null_model, coupled_model = make_model_templates(timeseries);
+```
+
+```julia
+nullresult = TinOpener.fit_kalman(
+                      u -> TinOpener.prepare_model(null_model, u, model_instance),
+                      timeseries,
+                      TinOpener.n_free_parameters(null_model);
+                      n_conv = N_CONV,
+                      max_tries = MAX_TRIES,
+                      very_verbose = false,
+                      verbose = true,
+                      u0 = nothing
+)
+```
+
+```julia
+coupledresult = TinOpener.fit_kalman(
+                      u -> TinOpener.prepare_model(coupled_model, u, model_instance),
+                      timeseries,
+                      TinOpener.n_free_parameters(coupled_model);
+                      n_conv = N_CONV,
+                      max_tries = MAX_TRIES,
+                      very_verbose = false,
+                      verbose = true,
+                      u0 = nothing
+)
+```
+
+```julia
+lrtest_result = TinOpener.lrtest(nullresult, coupledresult)
+```
+
+```julia
+totypst["state_space_model_notgive"] = Dict("lrt" => Dict("description" => "Likelihood ratio test",
+                                                  "statistic" => round(lrtest_result.statistic; digits = 2),
+                                                  "df" => lrtest_result.df,
+                                                  "pvalue" => pvalue_printer(lrtest_result.pvalue; digits = 4)),
+                                    "parameters" => Dict("beta" => round(coupledresult.pars[end]; digits = 2)))
+```
+
+Make a table of MLEs of model parameters:
+
+```julia
+prettified_null = OrderedDict()
+for i in 1:length(nullresult.pars)
+    prettified_null[Symbol(nullresult.parnames[i])] = round(null_model.transformations[Symbol(nullresult.parnames[i])](nullresult.pars[i]); digits = 4)
+end
+prettified_null[:beta] = "---"
+
+prettified_coupled = OrderedDict()
+for i in 1:length(coupledresult.pars)
+    prettified_coupled[Symbol(coupledresult.parnames[i])] = round(coupled_model.transformations[Symbol(coupledresult.parnames[i])](coupledresult.pars[i]); digits = 4)
+end
+```
+
+```julia
+name_prettifier = Dict(
+    :σ2_s => "\$sigma^2_zeta\$",
+    :σ2_u => "\$sigma^2_xi\$",
+    :σ2_y => "\$sigma^2_epsilon\$",
+    :σ2_yp => "\$sigma^2_eta\$",
+    :ycorr => "\$rho\$",
+    :s0 => "\$\"E\"[s_0]\$",
+    :u0 => "\$\"E\"[u_0]\$",
+    :beta => "\$kappa\$"
+)
+
+parnames = Symbol.(coupledresult.parnames)
+
+prettynames = replace(parnames, name_prettifier...)
+
+mles = DataFrame(Parameter = prettynames, Null = collect(values(prettified_null)), Coupled = collect(values(prettified_coupled)))
+```
+
+```julia
+CSV.write("$typstdir/mles_notgive.csv", mles)
+```
+
+```julia
+lletc = DataFrame(Measure = ["\$log(ell)\$", "AIC", "\$\"AIC\"_c\$", "BIC"], Null = round.([nullresult.ll, nullresult.aic, nullresult.aicc, nullresult.bic]; digits = 2), Coupled = round.([coupledresult.ll, coupledresult.aic, coupledresult.aicc, coupledresult.bic]; digits = 2))
+```
+
+```julia
+CSV.write("$typstdir/logletc_notgive.csv", lletc)
+```
+
+# Report results of surrogate test
+
+Read the compressed file in which the results of the surrogate test reside:
+
+```julia
+surr_results = @pipe read("../results/surrogate.bin") |> transcode(GzipDecompressor, _) |> IOBuffer |> Serialization.deserialize;
+```
+
+This many runs converged:
+
+```julia
+convergeds = []
+
+for sr in surr_results
+    if !isnothing(sr.lrt)
+        push!(convergeds, sr)
+    end
+end
+
+length(convergeds)
+```
+
+Take a random sample of 500 of those:
+
+```julia
+SAMSIZE = 500
+surrur = StatsBase.sample(convergeds, SAMSIZE);
+```
+
+Report to typst:
+
+```julia
+CRITLEVEL = 0.01
+
+totypst["surrogate_test"] = Dict("description" => "Surrogate test in which the RETRo time series is permuted",
+    "hits" => sum([sr.lrt.pvalue for sr in surrur] .< CRITLEVEL),
+    "crit_level" => CRITLEVEL,
+    "converged" => length(convergeds),
+    "reps" => SAMSIZE)
+```
+
+Histogram of the coupling coefficients across all surrogate fits:
+
+```julia
+f = Figure()
+ax = Axis(f[1,1])
+
+nonnans = []
+
+for i in 1:length(surrur)
+    isnothing(surrur[i].coupled) ? true : push!(nonnans, surrur[i].coupled.pars[end])
+end
+
+hist!(ax, nonnans)
+
+f
+```
+
+In this many cases of the significant fits does the coupling coefficient have a value as extreme as the one we find for the actual data:
+
+```julia
+significants = convergeds[[sr.lrt.pvalue for sr in convergeds] .< 0.01]
+
+totypst["surrogate_test"]["as_extreme"] = sum([sr.coupled.pars[end] for sr in significants] .>= coupledresult.pars[end])
+```
+
+# Report results of kernel length scale sweep
+
+```julia
+sweep_results = @pipe read("../results/timebinnings.bin") |> transcode(GzipDecompressor, _) |> IOBuffer |> Serialization.deserialize;
+```
+
+```julia
+sweep_results.grid.pvalue = [isnothing(res.lrt) ? NaN : res.lrt.pvalue for res in sweep_results.result]
+sweep_results.grid.samplingrate = string.(round.(sweep_results.grid.resolution; digits = 3))
+sweep_results.grid.lengthscale_normalized = sweep_results.grid.lengthscale ./ sweep_results.grid.resolution
+sweep_results.grid
+```
+
+How many converged?
+
+```julia
+n_conv_sweep = @pipe isnan.(sweep_results.grid.pvalue) |> sum |> nrow(sweep_results.grid) - _
+```
+
+```julia
+minp, maxp = sweep_results.grid.pvalue |> skipnan |> extrema
+```
+
+```julia
+spec =
+    AlgebraOfGraphics.data(sweep_results.grid) *
+    mapping(
+        :lengthscale => "Length scale",
+        :pvalue => "p-value",
+        color = :resolution => "Sampling rate",
+        group = :resolution => "Sampling rate",
+    ) *
+    (visual(Lines, alpha = 1.0) + visual(Scatter, alpha = 1.0))
+
+plt_hlines = mapping([0.01]) * visual(HLines, linestyle = :dash)
+
+f = draw(spec + plt_hlines, scales(Color = (; colormap = :turbo)); 
+    axis = (; xlabel = rich("Length scale (", rich("b", font = :italic), ")"), 
+        ylabel = rich(rich("p", font = :italic), "-value"),
+        yscale = log10,
+        yminorticks = vcat(0.0001:0.0001:0.0009, 0.001:0.001:0.01, 0.02:0.01:0.1, 0.2:0.1:1.0),
+        yminorticksvisible = true), 
+    figure = (; size = (15cm, 12cm), fontsize = 10pt))
+```
+
+```julia
+saveSMfigure(f, "sweep.png")
+```
+
+```julia
+spec =
+    AlgebraOfGraphics.data(sweep_results.grid) *
+    mapping(
+        :lengthscale_normalized => "Normalized length scale",
+        :pvalue => "p-value",
+        color = :resolution => "Sampling rate",
+        group = :resolution => "Sampling rate",
+    ) *
+    (visual(Lines, alpha = 1.0) + visual(Scatter, alpha = 1.0))
+
+plt_hlines = mapping([0.01]) * visual(HLines, linestyle = :dash)
+
+f = draw(spec + plt_hlines, scales(Color = (; colormap = :turbo)); 
+    axis = (; xlabel = rich("Normalized length scale (", rich("B", font = :italic), ")"), 
+        ylabel = rich(rich("p", font = :italic), "-value"),
+        yscale = log10,
+        yminorticks = vcat(0.0001:0.0001:0.0009, 0.001:0.001:0.01, 0.02:0.01:0.1, 0.2:0.1:1.0),
+        yminorticksvisible = true), 
+    figure = (; size = (15cm, 12cm), fontsize = 10pt))
+```
+
+```julia
+saveSMfigure(f, "sweep_normalized.png")
+```
+
+```julia
+argmaxp = sweep_results.grid[argmax(skipnan(sweep_results.grid.pvalue)), :]
+```
+
+```julia
+argminp = sweep_results.grid[argmin(skipnan(sweep_results.grid.pvalue)), :]
+```
+
+```julia
+totypst["binning_sweep"] = Dict(
+    "description" => "Parameter sweep for b, Gaussian smoothing length scale",
+    "nconv" => n_conv_sweep,
+    "maxp" => round(maxp; digits = 3),
+    "minp" => round(minp; digits = 3),
+    "argmaxp_b" => argmaxp.lengthscale,
+    "argminp_b" => argminp.lengthscale,
+    "argmaxp_rho" => argmaxp.samplingrate,
+    "argminp_rho" => argminp.samplingrate)
+```
+
+# Finishing up
+
+Write `totypst` to a JSON file:
+
+```julia
+open("$typstdir/parameters.json", "w") do io
+    JSON.print(io, totypst)
+end
+
+open("$SMdir/parameters.json", "w") do io
+    JSON.print(io, totypst)
+end
+```

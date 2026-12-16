@@ -1,0 +1,5 @@
+.DS_Store
+typst-rev/*.typ
+typst-rev/*.bib
+typst-sm/*.typ
+typst-sm/*.bib

@@ -398,7 +398,7 @@ totypst["morphology"] = Dict("description" => "List of forms, excepting zero suf
 
 # Mixed-effects regressions
 
-We now use "traditional" mixed effects modelling to see if paradigm entropy has an effect on PRC/DOC and, crucially, whether paradigm entropy itself shows any trend over the time period in question.
+We now use "traditional" mixed effects modelling to see if paradigm entropy has an effect on PC/DOC and, crucially, whether paradigm entropy itself shows any trend over the time period in question.
 
 We begin by adding paradigm entropy (per year) to the dataframe:
 
@@ -426,7 +426,7 @@ Export to R:
 @rput data_small;
 ```
 
-Regressions. First, construction (PRC vs. DOC) regressed on time bin, with random intercepts for text ID and verb lemma.
+Regressions. First, construction (PC vs. DOC) regressed on time bin, with random intercepts for text ID and verb lemma.
 
 ```julia
 R"model <- glmer(con ~ scale(mean_date) + H + (1 | text_id) + (1 | raw_verb_lemma), data, family = 'binomial')"
@@ -596,7 +596,7 @@ totypst["time_dimension"]["bin_resolution"] = BIN_RESOLUTION
 # kernel-smoothed averages for construction
 f = Figure(size = (17cm, 17cm), fontsize = 10pt)
 
-ax = Axis(f[1,1], xlabel = "Year", ylabel = "Proportion PRC", limits = (nothing, (0.0, 1.0)), yticks = 0.0:0.25:1.0)
+ax = Axis(f[1,1], xlabel = "Year", ylabel = "Proportion PC", limits = (nothing, (0.0, 1.0)), yticks = 0.0:0.25:1.0)
 
 raw = CairoMakie.scatterlines!(ax, minimum(data.mean_date) .- 1 .+ binned.data.timebin, binned.data.value, 
     color = FILLCOLOURS[6], strokewidth = 0.0, marker = :xcross, markersize = 12.0, linestyle = :solid)
@@ -713,7 +713,7 @@ f = Figure(size = (20cm, 19cm), fontsize = 12pt)
 ax1 = Axis(f[1,1],
     limits = (nothing, (0.0, 1.0)),
     xlabel = "Year",
-    ylabel = "Proportion PRC",
+    ylabel = "Proportion PC",
     title = "(a) Null model",
     yticks = 0.0:0.25:1.0)
 
@@ -726,7 +726,7 @@ ax2 = Axis(f[2,1],
 ax3 = Axis(f[1,2],
     limits = (nothing, (0.0, 1.0)),
     xlabel = "Year",
-    ylabel = "Proportion PRC",
+    ylabel = "Proportion PC",
     title = "(b) Model with coupling",
     yticks = 0.0:0.25:1.0)
 
@@ -791,7 +791,7 @@ prc_curve = CairoMakie.lines!(ax1, horizontal, StatsBase.zscore(prc), color = FI
 #@pipe coupledresult |> CI_bounds(_, 4) |> CairoMakie.band!(ax1, horizontal, (TinOpener.logistic.(_.bot) .- μ_uuu) ./ σ_uuu, (TinOpener.logistic.(_.top) .- μ_uuu) ./ σ_uuu, color = FILLCOLOURS[2], alpha = 0.1)
 uuu_curve = CairoMakie.lines!(ax1, horizontal, StatsBase.zscore(uuu), color = FILLCOLOURS[2], linewidth = 2.0, linestyle = :solid)
 
-CairoMakie.axislegend(ax1, [prc_curve, uuu_curve], [rich(rich("z", font = :italic), subscript("t", font = :italic), " (PRC)"), rich(rich("w", font = :italic), subscript("t", font = :italic), " (RETRo)")], position = :lt)
+CairoMakie.axislegend(ax1, [prc_curve, uuu_curve], [rich(rich("z", font = :italic), subscript("t", font = :italic), " (PC)"), rich(rich("w", font = :italic), subscript("t", font = :italic), " (RETRo)")], position = :lt)
 
 #@pipe coupledresult |> CI_bounds(_, 3) |> CairoMakie.band!(ax1, horizontal, TinOpener.logistic.(_.bot), TinOpener.logistic.(_.top), color = FILLCOLOURS[5], alpha = 0.3)
 #@pipe hcat(timeseries...)' |> 
@@ -816,7 +816,7 @@ f = Figure(size = (15cm, 13cm), fontsize = 12pt)
 ax1 = Axis(f[1,1],
     limits = (nothing, nothing),
     xlabel = rich("Velocity of RETRo at time ", rich("t", font = :italic)),
-    ylabel = rich("Velocity of PRC at time ", rich("t", font = :italic), " + 1"))
+    ylabel = rich("Velocity of PC at time ", rich("t", font = :italic), " + 1"))
     #yticks = 0.0:0.25:1.0)
 
 horizontal = minimum(data.mean_date) - 1 .+ tpoints
@@ -867,7 +867,7 @@ f = Figure(size = (20cm, 19cm), fontsize = 12pt)
 ax1 = Axis(f[1,1],
     limits = (nothing, (0.0, 1.0)),
     xlabel = "Year",
-    ylabel = "Proportion PRC",
+    ylabel = "Proportion PC",
     yticks = 0.0:0.25:1.0)
 
 ax2 = Axis(f[2,1],
@@ -879,7 +879,7 @@ ax2 = Axis(f[2,1],
 ax3 = Axis(f[1,2],
     limits = (nothing, (-0.5, 0.5)),
     xlabel = "Year",
-    ylabel = "Slope of PRC",
+    ylabel = "Slope of PC",
     yticks = -1.0:0.25:1.0)
 
 ax4 = Axis(f[2,2],
@@ -913,7 +913,7 @@ f = Figure(size = (17cm, 27cm), fontsize = 10pt)
 ax1 = Axis(f[1,1],
     limits = (nothing, (0.0, 1.0)),
     xlabel = "Year",
-    ylabel = "Proportion PRC",
+    ylabel = "Proportion PC",
     title = "Null model",
     yticks = 0.0:0.25:1.0)
 
@@ -926,7 +926,7 @@ ax2 = Axis(f[2,1],
 ax3 = Axis(f[3,1],
     limits = (nothing, (-0.5, 0.5)),
     xlabel = "Year",
-    ylabel = "Slope of PRC",
+    ylabel = "Slope of PC",
     yticks = -1.0:0.25:1.0)
 
 
@@ -940,8 +940,8 @@ ax4 = Axis(f[4,1],
 ax1b = Axis(f[1,2],
     limits = (nothing, (0.0, 1.0)),
     xlabel = "Year",
-    ylabel = "Proportion PRC",
-    title = "Coupled model",
+    ylabel = "Proportion PC",
+    title = "Coupling model",
     yticks = 0.0:0.25:1.0)
 
 ax2b = Axis(f[2,2],
@@ -953,7 +953,7 @@ ax2b = Axis(f[2,2],
 ax3b = Axis(f[3,2],
     limits = (nothing, (-0.5, 0.5)),
     xlabel = "Year",
-    ylabel = "Slope of PRC",
+    ylabel = "Slope of PC",
     yticks = -1.0:0.25:1.0)
 
 ax4b = Axis(f[4,2],
